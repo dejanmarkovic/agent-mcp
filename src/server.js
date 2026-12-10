@@ -1,0 +1,441 @@
+// Read-only website MCP server for several sites in one app (Coolify).
+//   POST /mcp              MCP over Streamable HTTP (stateless, JSON responses)
+//   GET  /mcp/server-card  MCP Server Card (SEP-2127)
+//   GET  /openapi.json     OpenAPI 3.1 description of the same tools as plain GET routes
+//   GET  /api/...          the same tools as JSON (services, page, articles, consultation, company)
+//   GET  /health           liveness for Coolify
+// The site is chosen by the Host header (see sites.js). Nothing here writes to any website.
+import http from "node:http";
+import crypto from "node:crypto";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { siteForHost, instructions } from "./sites.js";
+import {
+  UserError,
+  listServices,
+  getPage,
+  searchArticles,
+  consultationOptions,
+  companyFacts,
+} from "./content.js";
+
+export const VERSION = "1.0.0";
+const PORT = Number(process.env.PORT || 3000);
+const RATE_PER_MIN = Number(process.env.RATE_PER_MIN || 60);
+
+// ---- tools, shared by MCP and the REST routes ---------------------------------------
+
+const TOOLS = [
+  {
+    name: "list_services",
+    route: "/api/services",
+    title: "List services",
+    description:
+      "Lists every service this business offers, each with its page title, URL and one-line description, read from the site's llms.txt. Use it first to see what the business does.",
+    input: {},
+    run: (site) => listServices(site),
+  },
+  {
+    name: "get_consultation_options",
+    route: "/api/consultation",
+    title: "Consultation options and prices",
+    description:
+      "Lists the ways to start working with this business (free call, paid sessions, pricing page), each with its URL, description and the USD prices published in the page's own schema. Use it when the user asks about cost or booking.",
+    input: {},
+    run: (site) => consultationOptions(site),
+  },
+  {
+    name: "search_articles",
+    route: "/api/articles",
+    title: "Search articles",
+    description:
+      "Searches the site's blog posts and returns title, URL, date and excerpt for each match (at most 10). Use get_page on a result URL for the full text.",
+    input: {
+      query: z
+        .string()
+        .min(1)
+        .max(200)
+        .describe("Words to search for, for example 'n8n automation'."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(10)
+        .optional()
+        .describe("How many results, 1 to 10 (default 5)."),
+    },
+    params: [
+      { name: "query", required: true, type: "string" },
+      { name: "limit", required: false, type: "integer" },
+    ],
+    run: (site, a) => searchArticles(site, a.query, a.limit),
+  },
+  {
+    name: "get_page",
+    route: "/api/page",
+    title: "Read a page",
+    description:
+      "Returns the title, meta description and readable text of one page or post on this site, given its full URL or path. Only pages on this site's own domain can be read.",
+    input: {
+      url: z
+        .string()
+        .min(1)
+        .max(500)
+        .describe(
+          "Full URL or path of a page on this site, for example /contact/.",
+        ),
+    },
+    params: [{ name: "url", required: true, type: "string" }],
+    run: (site, a) => getPage(site, a.url),
+  },
+  {
+    name: "get_company_facts",
+    route: "/api/company",
+    title: "Company facts",
+    description:
+      "Returns the business facts the site publishes in its home page schema: name, description, address, phone, email, founding date and profile links. Use it to describe or contact the business correctly.",
+    input: {},
+    run: (site) => companyFacts(site),
+  },
+];
+
+function mcpServerFor(site) {
+  const server = new McpServer(
+    { name: site.cardName, title: site.name + " website", version: VERSION },
+    { instructions: instructions(site) },
+  );
+  for (const t of TOOLS) {
+    server.registerTool(
+      t.name,
+      {
+        title: t.title,
+        description: t.description,
+        inputSchema: t.input,
+        annotations: {
+          title: t.title,
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async (args) => {
+        try {
+          const result = await t.run(site, args || {});
+          return {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          };
+        } catch (e) {
+          const msg =
+            e instanceof UserError
+              ? e.message
+              : "The website could not be read right now. Try again later.";
+          if (!(e instanceof UserError)) {
+            console.error(t.name, e);
+          }
+          return { isError: true, content: [{ type: "text", text: msg }] };
+        }
+      },
+    );
+  }
+  return server;
+}
+
+// ---- documents --------------------------------------------------------------------
+
+function serverCard(site, host) {
+  return {
+    $schema:
+      "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: site.cardName,
+    title: site.name + " website",
+    description: instructions(site),
+    version: VERSION,
+    websiteUrl: site.origin,
+    remotes: [{ type: "streamable-http", url: `https://${host}/mcp` }],
+  };
+}
+
+function openApi(site, host) {
+  const paths = {};
+  for (const t of TOOLS) {
+    paths[t.route] = {
+      get: {
+        operationId: t.name,
+        summary: t.title,
+        description: t.description,
+        parameters: (t.params || []).map((p) => ({
+          name: p.name,
+          in: "query",
+          required: p.required,
+          schema: { type: p.type },
+        })),
+        responses: {
+          200: {
+            description: "JSON result",
+            content: { "application/json": { schema: { type: "object" } } },
+          },
+          400: {
+            description: "Bad input",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          404: {
+            description: "Not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          429: {
+            description: "Too many requests",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: site.name + " website API",
+      version: VERSION,
+      description: "Read-only. " + instructions(site),
+    },
+    servers: [{ url: `https://${host}` }],
+    paths,
+    components: {
+      schemas: {
+        Error: {
+          type: "object",
+          properties: {
+            error: {
+              type: "object",
+              properties: {
+                code: { type: "string" },
+                message: { type: "string" },
+              },
+              required: ["code", "message"],
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+// ---- HTTP -------------------------------------------------------------------------
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Accept, If-None-Match, Mcp-Protocol-Version, Mcp-Session-Id",
+  "Access-Control-Expose-Headers": "ETag, Mcp-Session-Id",
+};
+
+function send(res, status, body, extra = {}) {
+  const text = typeof body === "string" ? body : JSON.stringify(body, null, 2);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    ...CORS,
+    ...extra,
+  });
+  res.end(text);
+}
+const fail = (res, status, code, message, extra) =>
+  send(res, status, { error: { code, message } }, extra);
+
+function sendDoc(req, res, doc, type) {
+  const text = JSON.stringify(doc, null, 2);
+  const etag =
+    '"' +
+    crypto.createHash("sha256").update(text).digest("hex").slice(0, 32) +
+    '"';
+  const headers = {
+    ...CORS,
+    "Content-Type": type,
+    "Cache-Control": "public, max-age=3600",
+    ETag: etag,
+  };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  res.writeHead(200, headers);
+  res.end(text);
+}
+
+// Simple per-IP limit: RATE_PER_MIN requests in any one-minute window, across all sites.
+const hits = new Map();
+function limited(req) {
+  const ip = String(
+    req.headers["x-forwarded-for"] || req.socket.remoteAddress || "",
+  )
+    .split(",")[0]
+    .trim();
+  const now = Date.now();
+  const list = (hits.get(ip) || []).filter((t) => now - t < 60000);
+  list.push(now);
+  hits.set(ip, list);
+  if (hits.size > 10000) {
+    hits.clear();
+  }
+  return list.length > RATE_PER_MIN;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > 100000) {
+        reject(new UserError("too_large", "Request body too large."));
+        req.destroy();
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+export function handler() {
+  return async (req, res) => {
+    const url = new URL(req.url, "http://local");
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    try {
+      if (path === "/health") {
+        return send(res, 200, { ok: true, version: VERSION });
+      }
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, CORS);
+        return res.end();
+      }
+      const site = siteForHost(req.headers.host);
+      if (!site) {
+        return fail(
+          res,
+          404,
+          "unknown_site",
+          "No website is configured for this address.",
+        );
+      }
+      if (limited(req)) {
+        return fail(
+          res,
+          429,
+          "rate_limited",
+          "Too many requests. Try again in a minute.",
+          { "Retry-After": "60" },
+        );
+      }
+      const host = String(req.headers.host).toLowerCase().replace(/:\d+$/, "");
+
+      if (path === "/mcp") {
+        if (req.method !== "POST") {
+          return fail(
+            res,
+            405,
+            "method_not_allowed",
+            "Send MCP messages with POST. This server is stateless.",
+            { Allow: "POST" },
+          );
+        }
+        const raw = await readBody(req);
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          return send(res, 400, {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: "Parse error" },
+          });
+        }
+        const server = mcpServerFor(site);
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+          enableJsonResponse: true,
+        });
+        res.on("close", () => {
+          transport.close();
+          server.close();
+        });
+        for (const [k, v] of Object.entries(CORS)) {
+          res.setHeader(k, v);
+        }
+        await server.connect(transport);
+        return transport.handleRequest(req, res, body);
+      }
+      if (path === "/mcp/server-card" && req.method === "GET") {
+        return sendDoc(
+          req,
+          res,
+          serverCard(site, host),
+          "application/mcp-server-card+json",
+        );
+      }
+      if (path === "/openapi.json" && req.method === "GET") {
+        return sendDoc(req, res, openApi(site, host), "application/json");
+      }
+      const tool = TOOLS.find((t) => t.route === path);
+      if (tool && req.method === "GET") {
+        const args = Object.fromEntries(url.searchParams);
+        for (const p of tool.params || []) {
+          if (p.required && !args[p.name]) {
+            return fail(
+              res,
+              400,
+              "missing_parameter",
+              "Missing query parameter: " + p.name,
+            );
+          }
+        }
+        return send(res, 200, await tool.run(site, args), {
+          "Cache-Control": "public, max-age=600",
+        });
+      }
+      return fail(
+        res,
+        404,
+        "not_found",
+        "No such endpoint. See /openapi.json or connect to /mcp.",
+      );
+    } catch (e) {
+      if (res.headersSent) {
+        return res.end();
+      }
+      if (e instanceof UserError) {
+        const status =
+          e.code === "not_found"
+            ? 404
+            : e.code === "upstream_error"
+              ? 502
+              : 400;
+        return fail(res, status, e.code, e.message);
+      }
+      console.error(e);
+      return fail(res, 500, "server_error", "Something went wrong.");
+    }
+  };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  http
+    .createServer(handler())
+    .listen(PORT, () =>
+      console.log(`agent-mcp ${VERSION} listening on ${PORT}`),
+    );
+}
