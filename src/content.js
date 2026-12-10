@@ -36,9 +36,12 @@ const upstream = new Map();
 function upstreamAllowed(origin) {
   const now = Date.now();
   const list = (upstream.get(origin) || []).filter((t) => now - t < 60000);
-  list.push(now);
   upstream.set(origin, list);
-  return list.length <= UPSTREAM_PER_MIN;
+  if (list.length >= UPSTREAM_PER_MIN) {
+    return false; // refused calls are not counted, so the budget frees up after a minute
+  }
+  list.push(now);
+  return true;
 }
 
 async function fetchText(url) {
@@ -102,7 +105,9 @@ export function siteUrl(site, input) {
       "Only pages on " + site.origin + " can be read.",
     );
   }
+  // Pages are read without query strings, so callers cannot bust the cache with ?x=1, ?x=2...
   u.hash = "";
+  u.search = "";
   return u.toString();
 }
 
