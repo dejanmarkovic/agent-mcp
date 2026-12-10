@@ -329,6 +329,58 @@ function readBody(req) {
   });
 }
 
+// ---- A2A (Agent2Agent) endpoint, JSON-RPC message/send only, stateless --------------
+// Answers a text question by picking one read-only tool; the site's agent card points here.
+
+async function a2aAnswer(site, text) {
+  const q = String(text || "").toLowerCase();
+  if (/(price|cost|book|consult|call|session|hire|quote|contact)/.test(q)) {
+    return { tool: "get_consultation_options", data: await consultationOptions(site) };
+  }
+  if (/(article|blog|post|guide|read about|write about)/.test(q)) {
+    const query = String(text).replace(/\b(find|search|articles?|blog|posts?|about|for|on)\b/gi, " ").trim() || String(text);
+    return { tool: "search_articles", data: await searchArticles(site, { query: query.slice(0, 200), limit: 5 }) };
+  }
+  if (/(who|company|business|address|founded|about you|team)/.test(q)) {
+    return { tool: "get_company_facts", data: await companyFacts(site) };
+  }
+  return { tool: "list_services", data: await listServices(site) };
+}
+
+async function a2aHandle(site, msg) {
+  const rpcErr = (code, message) => ({ jsonrpc: "2.0", id: msg?.id ?? null, error: { code, message } });
+  if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return rpcErr(-32600, "Invalid Request");
+  }
+  if (!["message/send", "SendMessage"].includes(msg.method)) {
+    return rpcErr(-32601, "Method not found. This agent supports message/send only.");
+  }
+  const parts = msg.params?.message?.parts || [];
+  const text = parts
+    .filter((p) => (p.kind || p.type) === "text" || typeof p.text === "string")
+    .map((p) => p.text)
+    .join(" ")
+    .trim();
+  if (!text) {
+    return rpcErr(-32602, "Send a message with at least one text part.");
+  }
+  const { tool, data } = await a2aAnswer(site, text.slice(0, 1000));
+  return {
+    jsonrpc: "2.0",
+    id: msg.id ?? null,
+    result: {
+      kind: "message",
+      role: "agent",
+      messageId: crypto.randomUUID(),
+      contextId: msg.params?.message?.contextId || crypto.randomUUID(),
+      parts: [
+        { kind: "text", text: `Answer from ${site.name} (${tool}). Full details are in the data part.` },
+        { kind: "data", data },
+      ],
+    },
+  };
+}
+
 export function handler() {
   return async (req, res) => {
     const url = new URL(req.url, "http://local");
@@ -396,6 +448,18 @@ export function handler() {
         }
         await server.connect(transport);
         return transport.handleRequest(req, res, body);
+      }
+      if (path === "/a2a") {
+        if (req.method !== "POST") {
+          return fail(res, 405, "method_not_allowed", "Send A2A JSON-RPC messages with POST.", { Allow: "POST" });
+        }
+        let msg;
+        try {
+          msg = JSON.parse(await readBody(req));
+        } catch {
+          return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+        }
+        return send(res, 200, await a2aHandle(site, msg));
       }
       if (path === "/mcp/server-card" && req.method === "GET") {
         return sendDoc(

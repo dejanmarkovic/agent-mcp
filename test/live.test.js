@@ -239,3 +239,26 @@ test("without TRUST_PROXY a forged X-Forwarded-For does not reset the limit", as
   process.env.TRUST_PROXY = "1";
   assert.equal(last, 429);
 });
+
+test("A2A message/send answers from a read-only tool on every site", async () => {
+  for (const site of Object.values(SITES)) {
+    const send = (text) =>
+      call(site.hosts[0], "POST", "/a2a", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "message/send",
+        params: { message: { role: "user", messageId: "m1", parts: [{ kind: "text", text }] } },
+      });
+    const price = await send("How much does a consultation cost?");
+    assert.equal(price.status, 200);
+    assert.equal(price.json.result.kind, "message");
+    assert.match(price.json.result.parts[0].text, /get_consultation_options/);
+    assert.ok(price.json.result.parts[1].data);
+    const other = await send("What do you do?");
+    assert.match(other.json.result.parts[0].text, /list_services/);
+    const bad = await call(site.hosts[0], "POST", "/a2a", { jsonrpc: "2.0", id: 2, method: "tasks/get" });
+    assert.equal(bad.json.error.code, -32601);
+    const get = await call(site.hosts[0], "GET", "/a2a");
+    assert.equal(get.status, 405);
+  }
+});
