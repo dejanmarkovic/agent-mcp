@@ -262,3 +262,30 @@ test("A2A message/send answers from a read-only tool on every site", async () =>
     assert.equal(get.status, 405);
   }
 });
+
+test("Ora items: v1 paths, rate-limit headers, typed results, unknown tool error, cursor, card icon", async () => {
+  for (const site of Object.values(SITES)) {
+    const host = site.hosts[0];
+    const v1 = await call(host, "GET", "/api/v1/services");
+    assert.equal(v1.status, 200);
+    assert.ok(v1.headers["ratelimit"] && v1.headers["ratelimit-policy"]);
+    assert.equal(v1.headers["api-version"], "1");
+    const rpc = (body) => call(host, "POST", "/mcp", { jsonrpc: "2.0", id: 1, ...body });
+    const list = await rpc({ method: "tools/list" });
+    assert.ok(list.json.result.tools.every((t) => t.outputSchema && t.outputSchema.type === "object"));
+    const callRes = await rpc({ method: "tools/call", params: { name: "list_services", arguments: {} } });
+    assert.ok(Array.isArray(callRes.json.result.structuredContent.services));
+    const unknown = await rpc({ method: "tools/call", params: { name: "nope", arguments: {} } });
+    assert.equal(unknown.json.error.code, -32602);
+    const page1 = await rpc({ method: "tools/call", params: { name: "search_articles", arguments: { query: "wordpress", limit: 1 } } });
+    const sc = page1.json.result.structuredContent;
+    assert.equal(sc.articles.length, 1);
+    assert.ok(sc.next_cursor, "expected a next page for 'wordpress'");
+    const page2 = await rpc({ method: "tools/call", params: { name: "search_articles", arguments: { query: "wordpress", limit: 1, cursor: sc.next_cursor } } });
+    assert.notEqual(page2.json.result.structuredContent.articles[0].url, sc.articles[0].url);
+    const card = await call(host, "GET", "/mcp/server-card");
+    assert.ok(card.json.icons[0].src.startsWith(site.origin));
+    const spec = await call(host, "GET", "/openapi.json");
+    assert.ok(spec.json.paths["/api/v1/services"]);
+  }
+});

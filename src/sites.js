@@ -6,6 +6,7 @@ export const SITES = [
     id: "hypestudio",
     hosts: ["mcp.hypestudio.org"],
     origin: "https://hypestudio.org",
+    icon: "https://hypestudio.org/wp-content/uploads/2023/11/hypestudio-logo-1.png",
     name: "HYPESTUDIO",
     cardName: "org.hypestudio/website",
     // Consultation pages, by path; prices come from each page's own Offer schema.
@@ -21,6 +22,7 @@ export const SITES = [
     id: "dejanmarkovic",
     hosts: ["mcp.dejanmarkovic.com"],
     origin: "https://dejanmarkovic.com",
+    icon: "https://dejanmarkovic.com/wp-content/uploads/2016/11/cropped-logo-black-192x192.jpg",
     name: "Dejan Markovic",
     cardName: "com.dejanmarkovic/website",
     offers: ["/contact/", "/lets-talk/"],

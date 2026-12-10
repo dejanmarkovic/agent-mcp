@@ -299,17 +299,29 @@ export async function getPage(site, url) {
   };
 }
 
-export async function searchArticles(site, query, limit = 5) {
+export async function searchArticles(site, query, limit = 5, cursor = "") {
   const q = String(query || "").trim();
   if (!q) {
     throw new UserError("bad_query", "Give a search query.");
   }
   const n = Math.min(Math.max(Number(limit) || 5, 1), 10);
-  const api = `${site.origin}/wp-json/wp/v2/posts?search=${encodeURIComponent(q)}&per_page=${n}&_fields=title,link,date,excerpt`;
-  const rows = JSON.parse(await fetchText(api));
+  // Cursor: opaque base64url of "o:<offset>", returned as next_cursor when more results exist.
+  let offset = 0;
+  if (cursor) {
+    const m = /^o:(\d{1,5})$/.exec(Buffer.from(String(cursor), "base64url").toString("utf8"));
+    if (!m) {
+      throw new UserError("bad_cursor", "The cursor is not valid. Use next_cursor from the previous result.");
+    }
+    offset = Number(m[1]);
+  }
+  const api = `${site.origin}/wp-json/wp/v2/posts?search=${encodeURIComponent(q)}&per_page=${n + 1}&offset=${offset}&_fields=title,link,date,excerpt`;
+  let rows = JSON.parse(await fetchText(api));
+  rows = Array.isArray(rows) ? rows : [];
+  const more = rows.length > n;
   return {
     query: q,
-    articles: (Array.isArray(rows) ? rows : []).map((p) => ({
+    next_cursor: more ? Buffer.from("o:" + (offset + n)).toString("base64url") : null,
+    articles: rows.slice(0, n).map((p) => ({
       title: decode(p.title && p.title.rendered ? p.title.rendered : "").trim(),
       url: p.link,
       date: String(p.date || "").slice(0, 10),
