@@ -1,0 +1,4 @@
+key.pem
+mcp-publisher
+.mcpregistry_*
+*.tar.gz

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.dejanmarkovic/website",
+  "title": "Dejan Markovic website",
+  "description": "Read-only facts from dejanmarkovic.com: WordPress services, consultation options and prices, articles, pages and business details.",
+  "version": "1.0.0",
+  "websiteUrl": "https://dejanmarkovic.com/developers/",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.dejanmarkovic.com/mcp"
+    }
+  ]
+}
