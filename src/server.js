@@ -276,19 +276,37 @@ function sendDoc(req, res, doc, type) {
 }
 
 // Simple per-IP limit: RATE_PER_MIN requests in any one-minute window, across all sites.
+// The client address is the socket's, unless TRUST_PROXY=1 (behind Coolify's Traefik): then the
+// right-most X-Forwarded-For entry, which the proxy itself added, so a caller cannot fake it.
 const hits = new Map();
+function clientIp(req) {
+  if (process.env.TRUST_PROXY === "1" && req.headers["x-forwarded-for"]) {
+    const parts = String(req.headers["x-forwarded-for"])
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length) {
+      return parts[parts.length - 1];
+    }
+  }
+  return String(req.socket.remoteAddress || "");
+}
 function limited(req) {
-  const ip = String(
-    req.headers["x-forwarded-for"] || req.socket.remoteAddress || "",
-  )
-    .split(",")[0]
-    .trim();
+  const ip = clientIp(req);
   const now = Date.now();
   const list = (hits.get(ip) || []).filter((t) => now - t < 60000);
   list.push(now);
+  hits.delete(ip); // re-insert so the map stays in least-recently-used order
   hits.set(ip, list);
   if (hits.size > 10000) {
-    hits.clear();
+    for (const [k, v] of hits) {
+      if (hits.size <= 9000) {
+        break;
+      }
+      if (!v.length || now - v[v.length - 1] >= 60000 || hits.size > 10000) {
+        hits.delete(k); // oldest first: idle callers go before active ones
+      }
+    }
   }
   return list.length > RATE_PER_MIN;
 }
@@ -423,7 +441,9 @@ export function handler() {
             ? 404
             : e.code === "upstream_error"
               ? 502
-              : 400;
+              : e.code === "busy"
+                ? 503
+                : 400;
         return fail(res, status, e.code, e.message);
       }
       console.error(e);

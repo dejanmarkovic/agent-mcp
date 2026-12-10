@@ -30,13 +30,51 @@ export function clearCache() {
   cache.clear();
 }
 
+// Uncached fetches allowed per site per minute, so a flood of new URLs cannot hammer a site.
+const UPSTREAM_PER_MIN = Number(process.env.UPSTREAM_PER_MIN || 120);
+const upstream = new Map();
+function upstreamAllowed(origin) {
+  const now = Date.now();
+  const list = (upstream.get(origin) || []).filter((t) => now - t < 60000);
+  list.push(now);
+  upstream.set(origin, list);
+  return list.length <= UPSTREAM_PER_MIN;
+}
+
 async function fetchText(url) {
   return cached("GET " + url, async () => {
-    const res = await fetch(url, {
-      headers: { "User-Agent": "agent-mcp/1.0 (read-only website MCP server)" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(15000),
-    });
+    const origin = new URL(url).origin;
+    if (!upstreamAllowed(origin)) {
+      throw new UserError("busy", "The server is busy. Try again in a minute.");
+    }
+    // Follow redirects by hand (at most 3) and only within the same origin, so a redirect
+    // on the site can never make this server fetch another host.
+    let current = url;
+    let res;
+    for (let hop = 0; ; hop++) {
+      res = await fetch(current, {
+        headers: {
+          "User-Agent": "agent-mcp/1.0 (read-only website MCP server)",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.status < 300 || res.status >= 400) {
+        break;
+      }
+      const next = res.headers.get("location");
+      if (!next || hop >= 3) {
+        throw new UserError("upstream_error", "Too many redirects for " + url);
+      }
+      const target = new URL(next, current);
+      if (target.origin !== origin) {
+        throw new UserError(
+          "bad_url",
+          "The page redirects off the site: " + url,
+        );
+      }
+      current = target.toString();
+    }
     if (res.status === 404) {
       throw new UserError("not_found", "Page not found: " + url);
     }

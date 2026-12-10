@@ -5,6 +5,11 @@ import assert from "node:assert/strict";
 import { test, before, after } from "node:test";
 import { handler } from "../src/server.js";
 import { SITES } from "../src/sites.js";
+import { getPage } from "../src/content.js";
+
+// Each test request sends its own X-Forwarded-For so the rate limit stays out of the way;
+// that only counts with TRUST_PROXY=1, as in production behind Traefik.
+process.env.TRUST_PROXY = "1";
 
 let server;
 let port;
@@ -193,4 +198,44 @@ test("unknown host is refused", async () => {
   const r = await call("evil.example", "GET", "/api/services");
   assert.equal(r.status, 404);
   assert.equal(r.json.error.code, "unknown_site");
+});
+
+test("a redirect to another host is never followed", async () => {
+  const fake = http.createServer((req, res) => {
+    if (req.url === "/same") {
+      res.writeHead(301, { Location: "/final" });
+      return res.end();
+    }
+    if (req.url === "/final") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      return res.end("<main><h1>Final</h1><p>reached on the same host</p></main>");
+    }
+    res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data/" });
+    res.end();
+  });
+  await new Promise((r) => fake.listen(0, "127.0.0.1", r));
+  const site = { origin: `http://127.0.0.1:${fake.address().port}` };
+  try {
+    const ok = await getPage(site, "/same");
+    assert.match(ok.text, /reached on the same host/);
+    await assert.rejects(getPage(site, "/away"), (e) => e.code === "bad_url");
+  } finally {
+    fake.close();
+  }
+});
+
+test("without TRUST_PROXY a forged X-Forwarded-For does not reset the limit", async () => {
+  process.env.TRUST_PROXY = "0";
+  let last = 0;
+  for (let i = 0; i < 65; i++) {
+    const r = await new Promise((resolve) => {
+      http.get({ port, path: "/nope", headers: { Host: SITES[0].hosts[0], "X-Forwarded-For": "1.2.3." + i } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+    });
+    last = r;
+  }
+  process.env.TRUST_PROXY = "1";
+  assert.equal(last, 429);
 });
