@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "org.hypestudio/website",
+  "title": "HYPESTUDIO website",
+  "description": "Facts from HYPESTUDIO on services, consultations, articles, page text and business details.",
+  "version": "1.0.0",
+  "websiteUrl": "https://hypestudio.org/developers/",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.hypestudio.org/mcp"
+    }
+  ]
+}

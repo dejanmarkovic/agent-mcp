@@ -1,0 +1,5 @@
+Write ONE line, at most 95 characters, for the "description" field of an MCP Registry listing.
+Server: read-only MCP server for hypestudio.org (brand name written HYPESTUDIO, full caps).
+Its tools: list_services (AI automation and digital marketing services), get_consultation_options (free call, paid sessions), search_articles (blog posts), get_page (page text), get_company_facts (business details).
+Pattern of the sister listing (match its plain, factual style): "Read-only facts from dejanmarkovic.com: WordPress services, prices, articles and business details."
+Rules: Canadian spelling. No dashes of any kind. No claims, no adjectives like leading or best. Do not mention WordPress. Output the line only, no quotes.
