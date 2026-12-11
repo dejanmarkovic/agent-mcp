@@ -6,7 +6,9 @@ export const SITES = [
     id: "hypestudio",
     hosts: ["mcp.hypestudio.org"],
     origin: "https://hypestudio.org",
-    icon: "https://hypestudio.org/wp-content/uploads/2023/11/hypestudio-logo-1.png",
+    // Square astronaut mark cut from the live header logo (2026/10/HypeStudio-Astronaut-Logo), served at /icon.png.
+    icon: "https://mcp.hypestudio.org/icon.png",
+    iconFile: "hypestudio-icon-256.png",
     name: "HYPESTUDIO",
     cardName: "org.hypestudio/website",
     // Consultation pages, by path; prices come from each page's own Offer schema.

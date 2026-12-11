@@ -3,12 +3,21 @@
   "name": "com.dejanmarkovic/website",
   "title": "Dejan Markovic website",
   "description": "Read-only facts from dejanmarkovic.com: WordPress services, prices, articles and business details.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "websiteUrl": "https://dejanmarkovic.com/developers/",
   "remotes": [
     {
       "type": "streamable-http",
       "url": "https://mcp.dejanmarkovic.com/mcp"
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://dejanmarkovic.com/wp-content/uploads/2016/11/cropped-logo-black-192x192.jpg",
+      "mimeType": "image/jpeg",
+      "sizes": [
+        "192x192"
+      ]
     }
   ]
 }

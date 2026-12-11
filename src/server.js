@@ -7,6 +7,7 @@
 // The site is chosen by the Host header (see sites.js). Nothing here writes to any website.
 import http from "node:http";
 import crypto from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
@@ -31,7 +32,9 @@ const OUT = {
   list_services: {
     site: z.string(),
     source: z.string(),
-    services: z.array(z.object({ title: z.string(), url: z.string(), description: z.string() })),
+    services: z.array(
+      z.object({ title: z.string(), url: z.string(), description: z.string() }),
+    ),
   },
   get_consultation_options: {
     site: z.string(),
@@ -41,17 +44,42 @@ const OUT = {
         title: str,
         description: str,
         url: z.string(),
-        prices: z.array(z.object({ name: z.string(), price: z.number(), currency: z.string() })),
+        prices: z.array(
+          z.object({
+            name: z.string(),
+            price: z.number(),
+            currency: z.string(),
+          }),
+        ),
       }),
     ),
   },
   search_articles: {
     query: z.string(),
-    next_cursor: str.describe("Pass as cursor to get the next page; null when there are no more results."),
-    articles: z.array(z.object({ title: z.string(), url: z.string(), date: z.string(), excerpt: z.string() })),
+    next_cursor: str.describe(
+      "Pass as cursor to get the next page; null when there are no more results.",
+    ),
+    articles: z.array(
+      z.object({
+        title: z.string(),
+        url: z.string(),
+        date: z.string(),
+        excerpt: z.string(),
+      }),
+    ),
   },
-  get_page: { url: z.string(), title: str, description: str, text: z.string(), truncated: z.boolean() },
-  get_company_facts: { site: z.string(), url: z.string(), facts: z.record(z.string(), z.any()).nullable() },
+  get_page: {
+    url: z.string(),
+    title: str,
+    description: str,
+    text: z.string(),
+    truncated: z.boolean(),
+  },
+  get_company_facts: {
+    site: z.string(),
+    url: z.string(),
+    facts: z.record(z.string(), z.any()).nullable(),
+  },
 };
 
 // ---- tools, shared by MCP and the REST routes ---------------------------------------
@@ -98,7 +126,9 @@ const TOOLS = [
         .string()
         .max(100)
         .optional()
-        .describe("next_cursor from the previous result, to get the next page."),
+        .describe(
+          "next_cursor from the previous result, to get the next page.",
+        ),
     },
     params: [
       { name: "query", required: true, type: "string" },
@@ -197,9 +227,19 @@ function serverCard(site, host) {
 }
 
 const RATE_HEADERS = {
-  RateLimit: { description: "Remaining requests and seconds to reset (IETF RateLimit header).", schema: { type: "string" } },
-  "RateLimit-Policy": { description: "Quota policy: 60 requests per 60 seconds.", schema: { type: "string" } },
-  "API-Version": { description: "API version of this response.", schema: { type: "string" } },
+  RateLimit: {
+    description:
+      "Remaining requests and seconds to reset (IETF RateLimit header).",
+    schema: { type: "string" },
+  },
+  "RateLimit-Policy": {
+    description: "Quota policy: 60 requests per 60 seconds.",
+    schema: { type: "string" },
+  },
+  "API-Version": {
+    description: "API version of this response.",
+    schema: { type: "string" },
+  },
 };
 
 function openApi(site, host) {
@@ -221,7 +261,9 @@ function openApi(site, host) {
             description: "JSON result",
             headers: RATE_HEADERS,
             content: {
-              "application/json": { schema: z.toJSONSchema(z.object(OUT[t.name])) },
+              "application/json": {
+                schema: z.toJSONSchema(z.object(OUT[t.name])),
+              },
             },
           },
           400: {
@@ -265,7 +307,11 @@ function openApi(site, host) {
         "Every response carries API-Version and RateLimit headers (60 requests a minute per IP). " +
         "Lists use cursor pagination: pass next_cursor back as cursor.",
     },
-    "x-api-versioning": { strategy: "url-path", current: "v1", deprecationNotice: "Deprecation and Sunset headers, 6 months" },
+    "x-api-versioning": {
+      strategy: "url-path",
+      current: "v1",
+      deprecationNotice: "Deprecation and Sunset headers, 6 months",
+    },
     servers: [{ url: `https://${host}` }],
     paths,
     components: {
@@ -364,7 +410,11 @@ function limited(req) {
     }
   }
   const reset = Math.max(1, Math.ceil((list[0] + 60000 - now) / 1000));
-  return { over: list.length > RATE_PER_MIN, remaining: Math.max(0, RATE_PER_MIN - list.length), reset };
+  return {
+    over: list.length > RATE_PER_MIN,
+    remaining: Math.max(0, RATE_PER_MIN - list.length),
+    reset,
+  };
 }
 
 function readBody(req) {
@@ -391,11 +441,23 @@ function readBody(req) {
 async function a2aAnswer(site, text) {
   const q = String(text || "").toLowerCase();
   if (/(price|cost|book|consult|call|session|hire|quote|contact)/.test(q)) {
-    return { tool: "get_consultation_options", data: await consultationOptions(site) };
+    return {
+      tool: "get_consultation_options",
+      data: await consultationOptions(site),
+    };
   }
   if (/(article|blog|post|guide|read about|write about)/.test(q)) {
-    const query = String(text).replace(/\b(find|search|articles?|blog|posts?|about|for|on)\b/gi, " ").trim() || String(text);
-    return { tool: "search_articles", data: await searchArticles(site, { query: query.slice(0, 200), limit: 5 }) };
+    const query =
+      String(text)
+        .replace(/\b(find|search|articles?|blog|posts?|about|for|on)\b/gi, " ")
+        .trim() || String(text);
+    return {
+      tool: "search_articles",
+      data: await searchArticles(site, {
+        query: query.slice(0, 200),
+        limit: 5,
+      }),
+    };
   }
   if (/(who|company|business|address|founded|about you|team)/.test(q)) {
     return { tool: "get_company_facts", data: await companyFacts(site) };
@@ -404,12 +466,19 @@ async function a2aAnswer(site, text) {
 }
 
 async function a2aHandle(site, msg) {
-  const rpcErr = (code, message) => ({ jsonrpc: "2.0", id: msg?.id ?? null, error: { code, message } });
+  const rpcErr = (code, message) => ({
+    jsonrpc: "2.0",
+    id: msg?.id ?? null,
+    error: { code, message },
+  });
   if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return rpcErr(-32600, "Invalid Request");
   }
   if (!["message/send", "SendMessage"].includes(msg.method)) {
-    return rpcErr(-32601, "Method not found. This agent supports message/send only.");
+    return rpcErr(
+      -32601,
+      "Method not found. This agent supports message/send only.",
+    );
   }
   const parts = msg.params?.message?.parts || [];
   const text = parts
@@ -430,7 +499,10 @@ async function a2aHandle(site, msg) {
       messageId: crypto.randomUUID(),
       contextId: msg.params?.message?.contextId || crypto.randomUUID(),
       parts: [
-        { kind: "text", text: `Answer from ${site.name} (${tool}). Full details are in the data part.` },
+        {
+          kind: "text",
+          text: `Answer from ${site.name} (${tool}). Full details are in the data part.`,
+        },
         { kind: "data", data },
       ],
     },
@@ -457,6 +529,18 @@ export function handler() {
           "unknown_site",
           "No website is configured for this address.",
         );
+      }
+      // Square listing icon (MCP Registry server.json "icons"), when the site has a file in static/.
+      if (path === "/icon.png" && site.iconFile) {
+        const png = await readFile(
+          new URL(`../static/${site.iconFile}`, import.meta.url),
+        );
+        res.writeHead(200, {
+          ...CORS,
+          "Content-Type": "image/png",
+          "Cache-Control": "public, max-age=86400",
+        });
+        return res.end(png);
       }
       const rl = limited(req);
       // IETF RateLimit headers (draft-ietf-httpapi-ratelimit-headers) plus the common X-style trio.
@@ -499,7 +583,9 @@ export function handler() {
           });
         }
         const unknown = (m) =>
-          m && m.method === "tools/call" && !TOOLS.some((t) => t.name === m.params?.name);
+          m &&
+          m.method === "tools/call" &&
+          !TOOLS.some((t) => t.name === m.params?.name);
         if (!Array.isArray(body) && unknown(body)) {
           return send(res, 200, {
             jsonrpc: "2.0",
@@ -527,13 +613,23 @@ export function handler() {
       }
       if (path === "/a2a") {
         if (req.method !== "POST") {
-          return fail(res, 405, "method_not_allowed", "Send A2A JSON-RPC messages with POST.", { Allow: "POST" });
+          return fail(
+            res,
+            405,
+            "method_not_allowed",
+            "Send A2A JSON-RPC messages with POST.",
+            { Allow: "POST" },
+          );
         }
         let msg;
         try {
           msg = JSON.parse(await readBody(req));
         } catch {
-          return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+          return send(res, 400, {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: "Parse error" },
+          });
         }
         return send(res, 200, await a2aHandle(site, msg));
       }
@@ -549,7 +645,9 @@ export function handler() {
         return sendDoc(req, res, openApi(site, host), "application/json");
       }
       // Versioned REST paths: /api/v1/<name> is canonical; the unversioned /api/<name> stays as an alias.
-      const apiPath = path.startsWith("/api/v1/") ? "/api/" + path.slice(8) : path;
+      const apiPath = path.startsWith("/api/v1/")
+        ? "/api/" + path.slice(8)
+        : path;
       const tool = TOOLS.find((t) => t.route === apiPath);
       if (tool && req.method === "GET") {
         const args = Object.fromEntries(url.searchParams);

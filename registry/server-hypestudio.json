@@ -3,12 +3,21 @@
   "name": "org.hypestudio/website",
   "title": "HYPESTUDIO website",
   "description": "Facts from HYPESTUDIO on services, consultations, articles, page text and business details.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "websiteUrl": "https://hypestudio.org/developers/",
   "remotes": [
     {
       "type": "streamable-http",
       "url": "https://mcp.hypestudio.org/mcp"
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://mcp.hypestudio.org/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "256x256"
+      ]
     }
   ]
 }
