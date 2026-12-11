@@ -3,3 +3,4 @@ mcp-publisher
 .mcpregistry_*
 *.tar.gz
 *.pem
+publish-*.sh
