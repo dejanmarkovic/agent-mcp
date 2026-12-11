@@ -19,5 +19,10 @@
         "256x256"
       ]
     }
-  ]
+  ],
+  "repository": {
+    "url": "https://github.com/dejanmarkovic/agent-mcp",
+    "source": "github",
+    "id": "1490910807"
+  }
 }
