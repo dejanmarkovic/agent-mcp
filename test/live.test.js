@@ -289,3 +289,24 @@ test("Ora items: v1 paths, rate-limit headers, typed results, unknown tool error
     assert.ok(spec.json.paths["/api/v1/services"]);
   }
 });
+
+test("usage counts: MCP client, tool and API calls are counted per site, no IPs", async () => {
+  const h = "mcp.hypestudio.org";
+  await rpc(h, "initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "usage-test-client", version: "1" },
+  });
+  await tool(h, "get_company_facts");
+  await call(h, "GET", "/api/company");
+  const r = await call(h, "GET", "/usage");
+  assert.equal(r.status, 200);
+  const has = (kind, name) =>
+    r.json.rows.some((x) => x.kind === kind && x.name === name && x.count >= 1);
+  assert.ok(has("mcp_client", "usage-test-client"));
+  assert.ok(has("mcp_tool", "get_company_facts"));
+  assert.ok(has("api", "get_company_facts"));
+  assert.ok(!JSON.stringify(r.json).includes("test-0."), "no forwarded IPs in the report");
+  const other = await call("mcp.dejanmarkovic.com", "GET", "/usage");
+  assert.ok(!other.json.rows.some((x) => x.name === "usage-test-client"), "sites kept apart");
+});

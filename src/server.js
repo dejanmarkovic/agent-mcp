@@ -12,6 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { siteForHost, instructions } from "./sites.js";
+import { count, report, uaWord } from "./usage.js";
 import {
   UserError,
   listServices,
@@ -560,6 +561,13 @@ export function handler() {
         );
       }
       const host = String(req.headers.host).toLowerCase().replace(/:\d+$/, "");
+      const siteId = site.hosts[0];
+      const who = uaWord(req.headers["user-agent"]);
+
+      // Usage counts for this site (see src/usage.js; no IPs kept anywhere).
+      if (path === "/usage" && req.method === "GET") {
+        return send(res, 200, report(siteId), { "Cache-Control": "no-store" });
+      }
 
       if (path === "/mcp") {
         if (req.method !== "POST") {
@@ -596,6 +604,18 @@ export function handler() {
             },
           });
         }
+        for (const m of Array.isArray(body) ? body : [body]) {
+          if (m?.method === "initialize") {
+            count(siteId, "mcp_client", m.params?.clientInfo?.name || who);
+          } else if (m?.method === "tools/call") {
+            count(siteId, "mcp_tool", m.params?.name);
+          } else if (
+            m?.method &&
+            !String(m.method).startsWith("notifications/")
+          ) {
+            count(siteId, "mcp_method", m.method);
+          }
+        }
         const server = mcpServerFor(site);
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
@@ -631,9 +651,13 @@ export function handler() {
             error: { code: -32700, message: "Parse error" },
           });
         }
+        count(siteId, "a2a", msg?.method);
+        count(siteId, "a2a_client", who);
         return send(res, 200, await a2aHandle(site, msg));
       }
       if (path === "/mcp/server-card" && req.method === "GET") {
+        count(siteId, "doc", "server-card");
+        count(siteId, "doc_client", who);
         return sendDoc(
           req,
           res,
@@ -642,6 +666,8 @@ export function handler() {
         );
       }
       if (path === "/openapi.json" && req.method === "GET") {
+        count(siteId, "doc", "openapi");
+        count(siteId, "doc_client", who);
         return sendDoc(req, res, openApi(site, host), "application/json");
       }
       // Versioned REST paths: /api/v1/<name> is canonical; the unversioned /api/<name> stays as an alias.
@@ -651,6 +677,8 @@ export function handler() {
       const tool = TOOLS.find((t) => t.route === apiPath);
       if (tool && req.method === "GET") {
         const args = Object.fromEntries(url.searchParams);
+        count(siteId, "api", tool.name);
+        count(siteId, "api_client", who);
         for (const p of tool.params || []) {
           if (p.required && !args[p.name]) {
             return fail(
