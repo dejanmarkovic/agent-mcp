@@ -21,6 +21,10 @@ Organization schema). The same tools are plain GET routes under `/api/`, describ
 
 It never writes to a site, never sends anything and holds no credentials.
 
+## Usage counts
+
+`GET /usage` on each site address returns that site's counts per day for the last 35 days: MCP client names (from `initialize`), tool calls, API calls, A2A messages, server-card and openapi reads, plus the first word of the user agent. No IP addresses. Kept in memory, so a redeploy starts them again. The Sunday Search Console digest prints a 7-day line from it.
+
 ## Run and test
 
 ```
