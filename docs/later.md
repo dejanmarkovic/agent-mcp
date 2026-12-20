@@ -1,1 +1,1 @@
-- 2026-12-17: test 'Ora items' in test/live.test.js fails on master too: expects server-card icon src to start with site.origin, but icons moved to https://mcp.<site>/icon.png on 2026-12-11 (commit 14d4400). Fix the test, not the server.
+- 2026-12-17: test 'Ora items' in test/live.test.js fails on master too: expects server-card icon src to start with site.origin, but icons moved to https://mcp.<site>/icon.png on 2026-12-11 (commit 14d4400). Fix the test, not the server. RESOLVED 2026-12-20: the test compares with site.icon, 20 of 20 pass.

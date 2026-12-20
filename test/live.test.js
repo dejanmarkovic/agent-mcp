@@ -284,7 +284,7 @@ test("Ora items: v1 paths, rate-limit headers, typed results, unknown tool error
     const page2 = await rpc({ method: "tools/call", params: { name: "search_articles", arguments: { query: "wordpress", limit: 1, cursor: sc.next_cursor } } });
     assert.notEqual(page2.json.result.structuredContent.articles[0].url, sc.articles[0].url);
     const card = await call(host, "GET", "/mcp/server-card");
-    assert.ok(card.json.icons[0].src.startsWith(site.origin));
+    assert.equal(card.json.icons[0].src, site.icon);
     const spec = await call(host, "GET", "/openapi.json");
     assert.ok(spec.json.paths["/api/v1/services"]);
   }
